@@ -49,11 +49,30 @@ function mount() {
   const life = new AbortController();
   const $ = selector => document.querySelector(selector);
   const panel = $('#materials'), readTime = $('#read-time'), notice = $('#notice');
+  const app = $('.app'), refreshMask = $('#refresh-mask');
   const tabButtons = [...document.querySelectorAll('[role=tab]')];
   let data = null, active = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS[0];
   let request = null, task = null, lastAttempt = 0, source = '', failed = false, suspended = false;
   let pullStart = null, pullDistance = 0;
+  let previousFocus = null;
   const listen = (target, type, handler, options = {}) => target.addEventListener(type, handler, {...options, signal: life.signal});
+
+  function setRefreshing(visible) {
+    // 蒙版节点只创建一次；结束、失败或离开页面时统一解除交互锁并释放焦点引用。
+    if (visible) {
+      if (refreshMask.hidden) previousFocus = app.contains(document.activeElement) ? document.activeElement : null;
+      refreshMask.hidden = false;
+      app.inert = true;
+      document.body.classList.add('is-refreshing');
+      refreshMask.focus({preventScroll: true});
+    } else {
+      refreshMask.hidden = true;
+      app.inert = false;
+      document.body.classList.remove('is-refreshing');
+      if (previousFocus?.isConnected && !suspended && !document.hidden) previousFocus.focus({preventScroll: true});
+      previousFocus = null;
+    }
+  }
 
   function status(message = '', error = false) {
     notice.textContent = message;
@@ -122,6 +141,7 @@ function mount() {
     request = new AbortController();
     const current = request;
     const timeout = setTimeout(() => current.abort(), 45000);
+    setRefreshing(true);
     readTime.setAttribute('aria-busy', 'true');
     panel.setAttribute('aria-busy', 'true');
     status(data ? '正在读取最新批次…' : '正在连接台账…');
@@ -149,6 +169,7 @@ function mount() {
           task = null;
           readTime.removeAttribute('aria-busy');
           panel.setAttribute('aria-busy', 'false');
+          setRefreshing(false);
         }
       }
     })();
@@ -175,7 +196,9 @@ function mount() {
   listen(window, 'online', () => void refresh());
   listen(window, 'pageshow', event => { suspended = false; if (event.persisted) { render(); void refresh(); } });
   // 关闭/离开页面中断请求；正常销毁释放监听，往返缓存恢复时复用原实例。
-  listen(window, 'pagehide', event => { suspended = true; request?.abort(); resetPull(); if (!event.persisted) life.abort(); });
+  listen(window, 'pagehide', event => { suspended = true; setRefreshing(false); request?.abort(); resetPull(); if (!event.persisted) life.abort(); });
+  listen(refreshMask, 'touchmove', event => event.preventDefault(), {passive: false});
+  listen(refreshMask, 'wheel', event => event.preventDefault(), {passive: false});
 
   function resetPull() { pullStart = null; pullDistance = 0; document.body.classList.remove('is-pulling'); }
   listen(document, 'touchstart', event => { if (scrollY <= 0 && !task && event.touches.length === 1) pullStart = {x: event.touches[0].clientX, y: event.touches[0].clientY}; }, {passive: true});

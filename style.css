@@ -45,6 +45,12 @@ main{padding:0 14px max(20px,env(safe-area-inset-bottom))}
 .loading-line{display:block;width:35px;height:3px;margin:0 auto 14px;background:#4e7693;animation:pulse 1.4s ease infinite}
 footer{display:flex;justify-content:space-between;gap:10px;font-size:.875rem;line-height:1.5;color:#738492;margin:18px 2px 0}
 #pull-indicator{display:none;text-align:center;font-size:.9375rem;color:#53758f;padding:4px 0 8px}body.is-pulling #pull-indicator{display:block}
+body.is-refreshing{overflow:hidden;overscroll-behavior:none}
+.refresh-mask{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(25,44,63,.38);backdrop-filter:blur(2px);touch-action:none;overscroll-behavior:contain;outline:none}
+.refresh-status{display:flex;flex-direction:column;align-items:center;gap:14px;max-width:100%;padding:24px 30px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 8px 24px #182c3f24;color:var(--ink)}
+.refresh-status p{font-size:1.125rem;font-weight:600;line-height:1.5;margin:0;text-align:center}
+.refresh-spinner{width:30px;height:30px;flex:0 0 30px;border:3px solid #dce6ee;border-top-color:var(--blue);border-radius:50%;animation:refresh-spin .85s linear infinite}
+@keyframes refresh-spin{to{transform:rotate(360deg)}}
 @keyframes pulse{50%{opacity:.25}}
 @media(max-width:359px){.masthead{padding-left:14px;padding-right:14px}main{padding-left:12px;padding-right:12px}.tabs-wrap{padding-left:12px;padding-right:12px}.material-card{padding:12px}.metrics{padding:10px;gap:8px}.metric+.metric{padding-left:10px}.metric time{font-size:1.0625rem}.detail{gap:6px}.pull-hint{display:none}}
 @media(min-width:700px){.app{padding-bottom:16px}.material-card{padding:18px}.card-heading h2{font-size:1.375rem}.metrics{padding:12px 16px}.metric time{font-size:1.25rem}}
