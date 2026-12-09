@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 FIELDS = ('station', 'material', 'quantity', 'unit', 'sampleName', 'sampleNo', 'model',
-          'manufacturer', 'factoryNo', 'arrivalDate', 'referenceDate', 'dateBasis', 'testDate')
+          'manufacturer', 'factoryNo', 'arrivalDate', 'referenceDate', 'dateBasis', 'testDate', 'usage')
 
 
 def snapshot(raw):
@@ -15,8 +15,8 @@ def snapshot(raw):
     datetime.fromisoformat(raw['readAt'].replace('Z', '+00:00'))
     today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
     result = {'success': True, 'readAt': raw['readAt']}
-    for key, limit in (('latestBatches', 12), ('latestAsphaltBatches', 10)):
-        rows = raw.get(key)
+    for key, limit in (('latestBatches', 12), ('latestAsphaltBatches', 11)):
+        rows = raw.get('latestAsphaltBatchesV2', raw.get(key)) if key == 'latestAsphaltBatches' else raw.get(key)
         if not isinstance(rows, list) or len(rows) > limit:
             raise ValueError('Missing latest batches')
         result[key] = []
@@ -25,7 +25,7 @@ def snapshot(raw):
             material = row.get('material')
             quantity = row.get('quantity')
             asphalt = key == 'latestAsphaltBatches'
-            if type(material) is not int or not 0 <= material < (10 if asphalt else 6) or type(quantity) not in (int, float) or not math.isfinite(quantity) or quantity <= 0 or row.get('unit') != 't' or not asphalt and row.get('station') not in (0, 1):
+            if type(material) is not int or not 0 <= material < (11 if asphalt else 6) or type(quantity) not in (int, float) or not math.isfinite(quantity) or quantity <= 0 or row.get('unit') != 't' or not asphalt and row.get('station') not in (0, 1):
                 raise ValueError('Invalid batch')
             identity = material if asphalt else (row['station'], material)
             if identity in seen:

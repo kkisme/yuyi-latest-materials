@@ -16,10 +16,10 @@ function validDate(value) {
 export function validatePayload(raw, today = beijingDate()) {
   if (raw?.success !== true || !Number.isFinite(Date.parse(raw.readAt))) throw Error('原材数据格式异常');
   const clean = (rows, asphalt) => {
-    if (!Array.isArray(rows) || rows.length > (asphalt ? 10 : 12)) throw Error('最新批次数据不完整');
+    if (!Array.isArray(rows) || rows.length > (asphalt ? 11 : 12)) throw Error('最新批次数据不完整');
     const seen = new Set();
     return rows.map(row => {
-      if (!row || !Number.isInteger(row.material) || row.material < 0 || row.material >= (asphalt ? 10 : 6) || !asphalt && ![0, 1].includes(row.station) || typeof row.quantity !== 'number' || !Number.isFinite(row.quantity) || row.quantity <= 0 || row.unit !== 't') throw Error('最新批次数据异常');
+      if (!row || !Number.isInteger(row.material) || row.material < 0 || row.material >= (asphalt ? 11 : 6) || !asphalt && ![0, 1].includes(row.station) || typeof row.quantity !== 'number' || !Number.isFinite(row.quantity) || row.quantity <= 0 || row.unit !== 't') throw Error('最新批次数据异常');
       const referenceDate = asphalt ? row.referenceDate : row.arrivalDate;
       if (!validDate(referenceDate) || asphalt && (!['进场日期', '委托日期'].includes(row.dateBasis) || row.dateBasis === '进场日期' && row.arrivalDate !== referenceDate || row.dateBasis === '委托日期' && row.arrivalDate !== '')) throw Error('批次日期异常');
       if (row.testDate != null && row.testDate !== '' && !validDate(row.testDate)) throw Error('试验日期异常');
@@ -27,11 +27,11 @@ export function validatePayload(raw, today = beijingDate()) {
       if (seen.has(key)) throw Error('原材批次重复');
       seen.add(key);
       return {material: row.material, ...(asphalt ? {} : {station: row.station}), quantity: row.quantity, unit: 't', referenceDate,
-        ...Object.fromEntries(['sampleName', 'sampleNo', 'model', 'manufacturer', 'factoryNo', 'arrivalDate', 'dateBasis', 'testDate'].map(key => [key, text(row[key])]))};
+        ...Object.fromEntries(['sampleName', 'sampleNo', 'model', 'manufacturer', 'factoryNo', 'arrivalDate', 'dateBasis', 'testDate', 'usage'].map(key => [key, text(row[key])]))};
     }).filter(row => row.referenceDate <= today).sort((a, b) => a.material - b.material);
   };
   // 只保留本页字段，旧缓存和备用快照同样排除未来日期。
-  return {success: true, readAt: new Date(raw.readAt).toISOString(), latestBatches: clean(raw.latestBatches, false), latestAsphaltBatches: clean(raw.latestAsphaltBatches, true)};
+  return {success: true, readAt: new Date(raw.readAt).toISOString(), latestBatches: clean(raw.latestBatches, false), latestAsphaltBatches: clean(raw.latestAsphaltBatchesV2 ?? raw.latestAsphaltBatches, true)};
 }
 
 function card(row) {
@@ -40,7 +40,7 @@ function card(row) {
   const batchLabel = row.material === 0 && row.station !== undefined ? '出厂编号' : '批号';
   return `<article class="material-card"><div class="card-heading"><h2>${escapeHTML(row.sampleName) || '原材'}</h2><span class="model">${escapeHTML(row.model) || '—'}</span></div>
     <dl class="metrics"><div class="metric"><dt>${dateLabel}</dt><dd><time datetime="${row.referenceDate}">${row.referenceDate}</time></dd></div><div class="metric"><dt>试验日期</dt><dd>${row.testDate ? `<time datetime="${row.testDate}">${row.testDate}</time>` : '<span class="missing-date">—</span>'}</dd></div></dl>
-    <dl class="details"><div class="detail quantity"><dt>代表数量</dt><dd>${quantity}<small>t</small></dd></div><div class="detail"><dt>生产厂家</dt><dd>${escapeHTML(row.manufacturer) || '—'}</dd></div>${row.factoryNo && row.factoryNo !== '—' && row.factoryNo !== '/' ? `<div class="detail"><dt>${batchLabel}</dt><dd>${escapeHTML(row.factoryNo)}</dd></div>` : ''}<div class="detail sample"><dt>样品编号</dt><dd>${escapeHTML(row.sampleNo) || '—'}</dd></div></dl></article>`;
+    <dl class="details"><div class="detail quantity"><dt>代表数量</dt><dd>${quantity}<small>t</small></dd></div><div class="detail usage"><dt>使用部位</dt><dd>${escapeHTML(row.usage) || '—'}</dd></div><div class="detail"><dt>生产厂家</dt><dd>${escapeHTML(row.manufacturer) || '—'}</dd></div>${row.factoryNo && row.factoryNo !== '—' && row.factoryNo !== '/' ? `<div class="detail"><dt>${batchLabel}</dt><dd>${escapeHTML(row.factoryNo)}</dd></div>` : ''}<div class="detail sample"><dt>样品编号</dt><dd>${escapeHTML(row.sampleNo) || '—'}</dd></div></dl></article>`;
 }
 
 if (typeof document !== 'undefined') mount();
@@ -48,7 +48,7 @@ if (typeof document !== 'undefined') mount();
 function mount() {
   const life = new AbortController();
   const $ = selector => document.querySelector(selector);
-  const panel = $('#materials'), refreshButton = $('#refresh'), notice = $('#notice');
+  const panel = $('#materials'), readTime = $('#read-time'), notice = $('#notice');
   const tabButtons = [...document.querySelectorAll('[role=tab]')];
   let data = null, active = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS[0];
   let request = null, task = null, lastAttempt = 0, source = '', failed = false, suspended = false;
@@ -87,7 +87,7 @@ function mount() {
     if (!rows.length) {
       panel.innerHTML = '<div class="empty"><h2>暂无有效进场记录</h2><p>有新批次后，在这里刷新查看。</p></div>';
     } else if (active === 'asphalt') {
-      panel.innerHTML = [{title: '透层 · 封层', rows: rows.filter(row => row.material < 3)}, {title: '下面层', rows: rows.filter(row => row.material >= 3)}].filter(group => group.rows.length).map(group => `<section class="group"><h2 class="group-title">${group.title}<span>${group.rows.length} 类原材</span></h2><div class="cards">${group.rows.map(card).join('')}</div></section>`).join('');
+      panel.innerHTML = [{title: '透层 · 封层', rows: rows.filter(row => row.material < 3)}, {title: '粘层', rows: rows.filter(row => row.material === 10)}, {title: '下面层', rows: rows.filter(row => row.material >= 3 && row.material < 10)}].filter(group => group.rows.length).map(group => `<section class="group"><h2 class="group-title">${group.title}<span>${group.rows.length} 类原材</span></h2><div class="cards">${group.rows.map(card).join('')}</div></section>`).join('');
     } else panel.innerHTML = `<div class="cards">${rows.map(card).join('')}</div>`;
     freshness();
   }
@@ -122,8 +122,7 @@ function mount() {
     request = new AbortController();
     const current = request;
     const timeout = setTimeout(() => current.abort(), 45000);
-    refreshButton.disabled = true;
-    refreshButton.setAttribute('aria-busy', 'true');
+    readTime.setAttribute('aria-busy', 'true');
     panel.setAttribute('aria-busy', 'true');
     status(data ? '正在读取最新批次…' : '正在连接台账…');
     task = (async () => {
@@ -139,7 +138,8 @@ function mount() {
         } catch { failed = true; }
         if (data) freshness();
         else {
-          panel.innerHTML = '<div class="empty"><h2>暂时无法读取原材</h2><p>请检查网络，点击右上角刷新重试。</p></div>';
+          readTime.textContent = '尚未取得数据';
+          panel.innerHTML = '<div class="empty"><h2>暂时无法读取原材</h2><p>请检查网络，下拉刷新重试。</p></div>';
           status('连接未成功，尚未取得原材数据。', true);
         }
       } finally {
@@ -147,8 +147,7 @@ function mount() {
         if (request === current) {
           request = null;
           task = null;
-          refreshButton.disabled = false;
-          refreshButton.removeAttribute('aria-busy');
+          readTime.removeAttribute('aria-busy');
           panel.setAttribute('aria-busy', 'false');
         }
       }
@@ -156,7 +155,6 @@ function mount() {
     return task;
   }
 
-  listen(refreshButton, 'click', refresh);
   tabButtons.forEach((button, index) => {
     listen(button, 'click', () => changeTab(button.dataset.tab));
     listen(button, 'keydown', event => {
