@@ -22,11 +22,12 @@ export function validatePayload(raw, today = beijingDate()) {
       if (!row || !Number.isInteger(row.material) || row.material < 0 || row.material >= (asphalt ? 10 : 6) || !asphalt && ![0, 1].includes(row.station) || typeof row.quantity !== 'number' || !Number.isFinite(row.quantity) || row.quantity <= 0 || row.unit !== 't') throw Error('最新批次数据异常');
       const referenceDate = asphalt ? row.referenceDate : row.arrivalDate;
       if (!validDate(referenceDate) || asphalt && (!['进场日期', '委托日期'].includes(row.dateBasis) || row.dateBasis === '进场日期' && row.arrivalDate !== referenceDate || row.dateBasis === '委托日期' && row.arrivalDate !== '')) throw Error('批次日期异常');
+      if (row.testDate != null && row.testDate !== '' && !validDate(row.testDate)) throw Error('试验日期异常');
       const key = asphalt ? row.material : `${row.station}:${row.material}`;
       if (seen.has(key)) throw Error('原材批次重复');
       seen.add(key);
       return {material: row.material, ...(asphalt ? {} : {station: row.station}), quantity: row.quantity, unit: 't', referenceDate,
-        ...Object.fromEntries(['sampleName', 'sampleNo', 'model', 'manufacturer', 'factoryNo', 'arrivalDate', 'dateBasis'].map(key => [key, text(row[key])]))};
+        ...Object.fromEntries(['sampleName', 'sampleNo', 'model', 'manufacturer', 'factoryNo', 'arrivalDate', 'dateBasis', 'testDate'].map(key => [key, text(row[key])]))};
     }).filter(row => row.referenceDate <= today).sort((a, b) => a.material - b.material);
   };
   // 只保留本页字段，旧缓存和备用快照同样排除未来日期。
@@ -38,8 +39,8 @@ function card(row) {
   const dateLabel = row.dateBasis === '委托日期' ? '委托日期' : '进场日期';
   const batchLabel = row.material === 0 && row.station !== undefined ? '出厂编号' : '批号';
   return `<article class="material-card"><div class="card-heading"><h2>${escapeHTML(row.sampleName) || '原材'}</h2><span class="model">${escapeHTML(row.model) || '—'}</span></div>
-    <dl class="metrics"><div class="metric"><dt>代表数量</dt><dd>${quantity}<small>t</small></dd></div><div class="metric"><dt>${dateLabel}</dt><dd><time datetime="${row.referenceDate}">${row.referenceDate}</time></dd></div></dl>
-    <dl class="details"><div class="detail"><dt>生产厂家</dt><dd>${escapeHTML(row.manufacturer) || '—'}</dd></div>${row.factoryNo && row.factoryNo !== '—' && row.factoryNo !== '/' ? `<div class="detail"><dt>${batchLabel}</dt><dd>${escapeHTML(row.factoryNo)}</dd></div>` : ''}<div class="detail sample"><dt>样品编号</dt><dd>${escapeHTML(row.sampleNo) || '—'}</dd></div></dl></article>`;
+    <dl class="metrics"><div class="metric"><dt>${dateLabel}</dt><dd><time datetime="${row.referenceDate}">${row.referenceDate}</time></dd></div><div class="metric"><dt>试验日期</dt><dd>${row.testDate ? `<time datetime="${row.testDate}">${row.testDate}</time>` : '<span class="missing-date">—</span>'}</dd></div></dl>
+    <dl class="details"><div class="detail quantity"><dt>代表数量</dt><dd>${quantity}<small>t</small></dd></div><div class="detail"><dt>生产厂家</dt><dd>${escapeHTML(row.manufacturer) || '—'}</dd></div>${row.factoryNo && row.factoryNo !== '—' && row.factoryNo !== '/' ? `<div class="detail"><dt>${batchLabel}</dt><dd>${escapeHTML(row.factoryNo)}</dd></div>` : ''}<div class="detail sample"><dt>样品编号</dt><dd>${escapeHTML(row.sampleNo) || '—'}</dd></div></dl></article>`;
 }
 
 if (typeof document !== 'undefined') mount();

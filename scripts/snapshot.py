@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 FIELDS = ('station', 'material', 'quantity', 'unit', 'sampleName', 'sampleNo', 'model',
-          'manufacturer', 'factoryNo', 'arrivalDate', 'referenceDate', 'dateBasis')
+          'manufacturer', 'factoryNo', 'arrivalDate', 'referenceDate', 'dateBasis', 'testDate')
 
 
 def snapshot(raw):
@@ -36,6 +36,9 @@ def snapshot(raw):
                 raise ValueError('Invalid date')
             if date > today:
                 continue
+            test_date = row.get('testDate')
+            if test_date not in (None, '') and datetime.strptime(test_date, '%Y-%m-%d').date().isoformat() != test_date:
+                raise ValueError('Invalid test date')
             result[key].append({name: row[name] for name in FIELDS if name in row})
     return result
 
