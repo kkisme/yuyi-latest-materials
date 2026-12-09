@@ -1,6 +1,6 @@
 /* 独立手机阅读页：正文16px、关键数据18–22px；按用户要求收紧高度，不缩小阅读字号。 */
 :root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#263a4b;background:#f3f5f8;font-size:16px;font-synthesis:none;--ink:#233b50;--muted:#647585;--line:#e2e8ee;--blue:#1d4263;--page:#f3f5f8;line-height:1.45}
-*{box-sizing:border-box}body{margin:0}
+*{box-sizing:border-box}html{overscroll-behavior-y:contain}body{margin:0;overscroll-behavior-y:contain}
 button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 button:focus-visible,[tabindex]:focus-visible{outline:3px solid #4786b8;outline-offset:3px}
 button:active{transform:translateY(1px)}[hidden]{display:none!important}
@@ -44,7 +44,7 @@ main{padding:0 14px max(20px,env(safe-area-inset-bottom))}
 .empty h2{font-size:1.125rem;font-weight:600;color:var(--ink);margin:0 0 8px}.empty p{margin:0;font-size:1rem}
 .loading-line{display:block;width:35px;height:3px;margin:0 auto 14px;background:#4e7693;animation:pulse 1.4s ease infinite}
 footer{display:flex;justify-content:space-between;gap:10px;font-size:.875rem;line-height:1.5;color:#738492;margin:18px 2px 0}
-#pull-indicator{display:none;text-align:center;font-size:.9375rem;color:#53758f;padding:4px 0 8px}body.is-pulling #pull-indicator{display:block}
+#pull-indicator{display:none;font-size:.875rem;line-height:1.5;color:var(--blue);white-space:nowrap;pointer-events:none}body.is-pulling #pull-indicator{display:inline}body.is-pulling .pull-hint{display:none}body.is-pulling{user-select:none;-webkit-user-select:none}
 body.is-refreshing{overflow:hidden;overscroll-behavior:none}
 .refresh-mask{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(25,44,63,.38);backdrop-filter:blur(2px);touch-action:none;overscroll-behavior:contain;outline:none}
 .refresh-status{display:flex;flex-direction:column;align-items:center;gap:14px;max-width:100%;padding:24px 30px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 8px 24px #182c3f24;color:var(--ink)}

@@ -54,6 +54,7 @@ function mount() {
   let data = null, active = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS[0];
   let request = null, task = null, lastAttempt = 0, source = '', failed = false, suspended = false;
   let pullStart = null, pullDistance = 0;
+  let suppressClickUntil = 0;
   let previousFocus = null;
   const listen = (target, type, handler, options = {}) => target.addEventListener(type, handler, {...options, signal: life.signal});
 
@@ -106,7 +107,8 @@ function mount() {
     if (!rows.length) {
       panel.innerHTML = '<div class="empty"><h2>暂无有效进场记录</h2><p>有新批次后，在这里刷新查看。</p></div>';
     } else if (active === 'asphalt') {
-      panel.innerHTML = [{title: '透层 · 封层', rows: rows.filter(row => row.material < 3)}, {title: '粘层', rows: rows.filter(row => row.material === 10)}, {title: '下面层', rows: rows.filter(row => row.material >= 3 && row.material < 10)}].filter(group => group.rows.length).map(group => `<section class="group"><h2 class="group-title">${group.title}<span>${group.rows.length} 类原材</span></h2><div class="cards">${group.rows.map(card).join('')}</div></section>`).join('');
+      const surface = [0, 10, 1, 2].map(material => rows.find(row => row.material === material)).filter(Boolean);
+      panel.innerHTML = [{title: '透层 · 粘层 · 封层', rows: surface}, {title: '下面层', rows: rows.filter(row => row.material >= 3 && row.material < 10)}].filter(group => group.rows.length).map(group => `<section class="group"><h2 class="group-title">${group.title}<span>${group.rows.length} 类原材</span></h2><div class="cards">${group.rows.map(card).join('')}</div></section>`).join('');
     } else panel.innerHTML = `<div class="cards">${rows.map(card).join('')}</div>`;
     freshness();
   }
@@ -201,17 +203,50 @@ function mount() {
   listen(refreshMask, 'wheel', event => event.preventDefault(), {passive: false});
 
   function resetPull() { pullStart = null; pullDistance = 0; document.body.classList.remove('is-pulling'); }
-  listen(document, 'touchstart', event => { if (scrollY <= 0 && !task && event.touches.length === 1) pullStart = {x: event.touches[0].clientX, y: event.touches[0].clientY}; }, {passive: true});
-  listen(document, 'touchmove', event => {
+  function beginPull(x, y, kind) {
+    suppressClickUntil = 0;
+    resetPull();
+    if (scrollY <= 1 && !task && !suspended && !document.hidden) pullStart = {x, y, kind};
+  }
+  function movePull(x, y, event) {
     if (!pullStart) return;
-    const touch = event.touches[0];
-    if (Math.abs(touch.clientX - pullStart.x) > 40 || scrollY > 0) { resetPull(); return; }
-    pullDistance = Math.max(0, touch.clientY - pullStart.y);
-    document.body.classList.toggle('is-pulling', pullDistance > 30);
-    $('#pull-indicator').textContent = pullDistance >= 75 ? '松开刷新' : '继续下拉刷新';
+    const dx = Math.abs(x - pullStart.x), dy = y - pullStart.y;
+    if (scrollY > 1 || dy < 0 || dx > 12 && dx > dy) { resetPull(); return; }
+    if (dy <= 0 || dy < dx) return;
+    // 第一个向下移动即接管，不能等达到刷新阈值后才阻止原生滚动。
+    if (event.cancelable) event.preventDefault();
+    pullDistance = Math.min(dy, 160);
+    document.body.classList.toggle('is-pulling', pullDistance > 12);
+    $('#pull-indicator').textContent = pullDistance >= 64 ? '松开刷新' : '继续下拉刷新';
+  }
+  function endPull() {
+    const shouldRefresh = pullDistance >= 64;
+    if (pullStart?.kind === 'mouse' && pullDistance > 12) suppressClickUntil = performance.now() + 400;
+    resetPull();
+    if (shouldRefresh) void refresh();
+  }
+  listen(document, 'touchstart', event => {
+    if (event.touches.length !== 1) { resetPull(); return; }
+    beginPull(event.touches[0].clientX, event.touches[0].clientY, 'touch');
   }, {passive: true});
-  listen(document, 'touchend', () => { const shouldRefresh = pullDistance >= 75; resetPull(); if (shouldRefresh) void refresh(); }, {passive: true});
+  listen(document, 'touchmove', event => {
+    if (event.touches.length !== 1) { resetPull(); return; }
+    if (pullStart?.kind === 'touch') movePull(event.touches[0].clientX, event.touches[0].clientY, event);
+  }, {passive: false});
+  listen(document, 'touchend', () => { if (pullStart?.kind === 'touch') endPull(); }, {passive: true});
   listen(document, 'touchcancel', resetPull, {passive: true});
+  // 内嵌浏览器/桌面窄屏常发送鼠标输入，复用同一状态机，不另建刷新链路。
+  listen(document, 'mousedown', event => { if (event.button === 0) beginPull(event.clientX, event.clientY, 'mouse'); });
+  listen(document, 'mousemove', event => {
+    if (pullStart?.kind !== 'mouse') return;
+    if (!(event.buttons & 1)) { resetPull(); return; }
+    movePull(event.clientX, event.clientY, event);
+  });
+  listen(document, 'mouseup', event => { if (event.button === 0 && pullStart?.kind === 'mouse') endPull(); });
+  listen(window, 'blur', resetPull);
+  listen(document, 'click', event => {
+    if (event.detail > 0 && performance.now() < suppressClickUntil) { event.preventDefault(); event.stopImmediatePropagation(); }
+  }, {capture: true});
 
   try { const cached = localStorage.getItem(CACHE_KEY); if (cached) adopt(validatePayload(JSON.parse(cached)), 'cache'); } catch { try { localStorage.removeItem(CACHE_KEY); } catch {} }
   render();
