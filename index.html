@@ -7,13 +7,16 @@
   <meta name="description" content="鱼宜高速路面一标：1号水稳站、2号水稳站、沥青站各规格最新一批原材。">
   <title>最新原材 · 鱼宜高速</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%231d4263'/%3E%3Cpath d='m9 15 11-6 11 6-11 6zm0 7 11 6 11-6M9 28l11 6 11-6' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=20261209-6">
-  <script type="module" src="app.js?v=20261209-8"></script>
+  <link rel="stylesheet" href="style.css?v=20261209-9">
+  <script type="module" src="app.js?v=20261209-9"></script>
 </head>
 <body>
+  <div id="pull-indicator" class="pull-refresh" aria-hidden="true">
+    <div class="pull-content"><svg class="pull-symbol" viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle class="pull-track" cx="16" cy="16" r="13"/><circle class="pull-progress" cx="16" cy="16" r="13" pathLength="100"/><path class="pull-arrow" d="M16 10v12m-5-5 5 5 5-5"/></svg><span id="pull-message">下拉刷新</span></div>
+  </div>
   <div class="app">
     <header class="masthead">
-      <div class="readout"><span id="read-time">正在读取台账…</span><span class="pull-hint">下拉刷新</span><span id="pull-indicator" aria-hidden="true">松开刷新</span></div>
+      <div class="readout"><span id="read-time">正在读取台账…</span><span class="pull-hint">下拉刷新</span></div>
     </header>
     <div class="tabs-wrap"><nav class="tabs" role="tablist" aria-label="原材站点">
       <button id="tab-water-1" type="button" role="tab" data-tab="water-1" aria-selected="true" aria-controls="materials" tabindex="0">1#水稳站</button>

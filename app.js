@@ -50,10 +50,13 @@ function mount() {
   const $ = selector => document.querySelector(selector);
   const panel = $('#materials'), readTime = $('#read-time'), notice = $('#notice');
   const app = $('.app'), refreshMask = $('#refresh-mask');
+  const pullIndicator = $('#pull-indicator'), pullMessage = $('#pull-message');
   const tabButtons = [...document.querySelectorAll('[role=tab]')];
   let data = null, active = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS[0];
   let request = null, task = null, lastAttempt = 0, source = '', failed = false, suspended = false;
-  let pullStart = null, pullDistance = 0;
+  const PULL_THRESHOLD = 88;
+  const returnAnimations = new Set();
+  let pullStart = null, pullDistance = 0, pullOffset = 0;
   let suppressClickUntil = 0;
   let previousFocus = null;
   const listen = (target, type, handler, options = {}) => target.addEventListener(type, handler, {...options, signal: life.signal});
@@ -61,6 +64,7 @@ function mount() {
   function setRefreshing(visible) {
     // 蒙版节点只创建一次；结束、失败或离开页面时统一解除交互锁并释放焦点引用。
     if (visible) {
+      if (pullStart) resetPull(true);
       if (refreshMask.hidden) previousFocus = app.contains(document.activeElement) ? document.activeElement : null;
       refreshMask.hidden = false;
       app.inert = true;
@@ -116,6 +120,7 @@ function mount() {
 
   function changeTab(next, focus = false) {
     if (!TABS.includes(next)) return;
+    resetPull(true);
     active = next;
     history.replaceState(null, '', `#${next}`);
     render();
@@ -206,21 +211,36 @@ function mount() {
   });
   listen(window, 'hashchange', () => changeTab(location.hash.slice(1)));
   listen(document, 'visibilitychange', () => {
-    if (document.hidden) { if (request) { lastAttempt = 0; request.abort(); } return; }
+    if (document.hidden) { resetPull(true); if (request) { lastAttempt = 0; request.abort(); } return; }
     render();
     if (Date.now() - lastAttempt > 30000) void refresh();
   });
   listen(window, 'online', () => void refresh());
   listen(window, 'pageshow', event => { suspended = false; if (event.persisted) { render(); void refresh(); } });
   // 关闭/离开页面中断请求；正常销毁释放监听，往返缓存恢复时复用原实例。
-  listen(window, 'pagehide', event => { suspended = true; setRefreshing(false); request?.abort(); resetPull(); if (!event.persisted) life.abort(); });
+  listen(window, 'pagehide', event => { suspended = true; setRefreshing(false); request?.abort(); resetPull(true); if (!event.persisted) life.abort(); });
   listen(refreshMask, 'touchmove', event => event.preventDefault(), {passive: false});
   listen(refreshMask, 'wheel', event => event.preventDefault(), {passive: false});
 
-  function resetPull() { pullStart = null; pullDistance = 0; document.body.classList.remove('is-pulling'); }
+  function resetPull(immediate = false) {
+    // 回弹只在松手后运行一次；新手势、切换或离开取消动画，不保留计时器和完成回调。
+    for (const animation of returnAnimations) { animation.onfinish = animation.oncancel = null; animation.cancel(); }
+    returnAnimations.clear();
+    const offset = pullOffset, opacity = Math.min(1, offset / 32), indicatorTop = getComputedStyle(pullIndicator).top;
+    pullStart = null; pullDistance = 0; pullOffset = 0;
+    document.body.classList.remove('is-pulling', 'is-pull-ready');
+    for (const property of ['--pull-offset', '--pull-progress', '--pull-opacity', '--pull-top']) document.body.style.removeProperty(property);
+    if (!immediate && offset > 0 && !suspended && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      for (const [element, frames] of [[app, [{transform: `translate3d(0,${offset}px,0)`}, {transform: 'translate3d(0,0,0)'}]], [pullIndicator, [{opacity, top: indicatorTop, transform: 'translateY(0)'}, {opacity: 0, top: getComputedStyle(pullIndicator).top, transform: 'translateY(-8px)'}]]]) {
+        const animation = element.animate(frames, {duration: 260, easing: 'cubic-bezier(.22,.75,.25,1)'});
+        returnAnimations.add(animation);
+        animation.onfinish = animation.oncancel = () => { returnAnimations.delete(animation); animation.onfinish = animation.oncancel = null; };
+      }
+    }
+  }
   function beginPull(x, y, kind) {
     suppressClickUntil = 0;
-    resetPull();
+    resetPull(true);
     if (scrollY <= 1 && refreshMask.hidden && !suspended && !document.hidden) pullStart = {x, y, kind};
   }
   function movePull(x, y, event) {
@@ -230,13 +250,20 @@ function mount() {
     if (dy <= 0 || dy < dx) return;
     // 第一个向下移动即接管，不能等达到刷新阈值后才阻止原生滚动。
     if (event.cancelable) event.preventDefault();
-    pullDistance = Math.min(dy, 160);
-    document.body.classList.toggle('is-pulling', pullDistance > 12);
-    $('#pull-indicator').textContent = pullDistance >= 64 ? '松开刷新' : '继续下拉刷新';
+    pullDistance = Math.min(dy, 260);
+    // 前段跟手，过阈值后阻力增加；环形进度与实际触发距离一致。
+    pullOffset = pullDistance <= PULL_THRESHOLD ? pullDistance * .65 : PULL_THRESHOLD * .65 + (pullDistance - PULL_THRESHOLD) * .22;
+    document.body.style.setProperty('--pull-offset', `${pullOffset}px`);
+    document.body.style.setProperty('--pull-top', `${Math.min(12, pullOffset - 32)}px`);
+    document.body.style.setProperty('--pull-progress', String(100 * (1 - Math.min(1, pullDistance / PULL_THRESHOLD))));
+    document.body.style.setProperty('--pull-opacity', String(Math.min(1, pullOffset / 32)));
+    document.body.classList.add('is-pulling');
+    document.body.classList.toggle('is-pull-ready', pullDistance >= PULL_THRESHOLD);
+    pullMessage.textContent = pullDistance >= PULL_THRESHOLD ? '松开刷新' : '下拉刷新';
   }
   function endPull() {
-    const shouldRefresh = pullDistance >= 64;
-    if (pullStart?.kind === 'mouse' && pullDistance > 12) suppressClickUntil = performance.now() + 400;
+    const shouldRefresh = pullDistance >= PULL_THRESHOLD;
+    if (pullDistance > 12) suppressClickUntil = performance.now() + 400;
     resetPull();
     if (shouldRefresh) void refresh();
   }
@@ -249,7 +276,7 @@ function mount() {
     if (pullStart?.kind === 'touch') movePull(event.touches[0].clientX, event.touches[0].clientY, event);
   }, {passive: false});
   listen(document, 'touchend', () => { if (pullStart?.kind === 'touch') endPull(); }, {passive: true});
-  listen(document, 'touchcancel', resetPull, {passive: true});
+  listen(document, 'touchcancel', () => resetPull(), {passive: true});
   // 内嵌浏览器/桌面窄屏常发送鼠标输入，复用同一状态机，不另建刷新链路。
   listen(document, 'mousedown', event => { if (event.button === 0) beginPull(event.clientX, event.clientY, 'mouse'); });
   listen(document, 'mousemove', event => {
@@ -258,7 +285,7 @@ function mount() {
     movePull(event.clientX, event.clientY, event);
   });
   listen(document, 'mouseup', event => { if (event.button === 0 && pullStart?.kind === 'mouse') endPull(); });
-  listen(window, 'blur', resetPull);
+  listen(window, 'blur', () => resetPull(true));
   listen(document, 'click', event => {
     if (event.detail > 0 && performance.now() < suppressClickUntil) { event.preventDefault(); event.stopImmediatePropagation(); }
   }, {capture: true});

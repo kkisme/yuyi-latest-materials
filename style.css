@@ -44,7 +44,16 @@ main{padding:0 14px max(20px,env(safe-area-inset-bottom))}
 .empty h2{font-size:1.125rem;font-weight:600;color:var(--ink);margin:0 0 8px}.empty p{margin:0;font-size:1rem}
 .loading-line{display:block;width:35px;height:3px;margin:0 auto 14px;background:#4e7693;animation:pulse 1.4s ease infinite}
 footer{display:flex;justify-content:space-between;gap:10px;font-size:.875rem;line-height:1.5;color:#738492;margin:18px 2px 0}
-#pull-indicator{display:none;font-size:.875rem;line-height:1.5;color:var(--blue);white-space:nowrap;pointer-events:none}body.is-pulling #pull-indicator{display:inline}body.is-pulling .pull-hint{display:none}body.is-pulling{user-select:none;-webkit-user-select:none}
+/* 独立手机站沿用16px阅读体系；下拉过程不占常态布局，只移动内容层，蒙版保持视口定位。 */
+.pull-refresh{position:fixed;top:calc(env(safe-area-inset-top) + var(--pull-top,-32px));left:0;right:0;z-index:6;display:flex;justify-content:center;pointer-events:none;opacity:0;transform:translateY(-8px);color:var(--blue)}
+.pull-content{display:flex;align-items:center;gap:10px;height:32px;font-size:.9375rem;line-height:1.5;font-weight:500;white-space:nowrap}
+.pull-symbol{width:32px;height:32px;flex:0 0 32px;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.pull-track{stroke:#d7e2eb}.pull-progress{stroke-dasharray:100;stroke-dashoffset:var(--pull-progress,100);transform:rotate(-90deg);transform-origin:16px 16px}
+.pull-arrow{transform-origin:16px 16px;transition:transform .16s ease}
+body.is-pulling .app{transform:translate3d(0,var(--pull-offset,0px),0)}
+body.is-pulling .pull-refresh{opacity:var(--pull-opacity,0);transform:translateY(0)}
+body.is-pull-ready .pull-arrow{transform:rotate(180deg)}
+body.is-pulling .pull-hint{opacity:0}body.is-pulling{user-select:none;-webkit-user-select:none}
 body.is-refreshing{overflow:hidden;overscroll-behavior:none}
 .refresh-mask{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(25,44,63,.38);backdrop-filter:blur(2px);touch-action:none;overscroll-behavior:contain;outline:none}
 .refresh-status{display:flex;flex-direction:column;align-items:center;gap:14px;max-width:100%;padding:24px 30px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 8px 24px #182c3f24;color:var(--ink)}
