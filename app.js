@@ -1,0 +1,197 @@
+const API = 'https://s1.z100.vip:23100/api/materials';
+const CACHE_KEY = 'yuyiLatestMaterialsV1';
+const STALE_MS = 15 * 60 * 1000;
+const TABS = ['water-1', 'water-2', 'asphalt'];
+const text = value => String(value ?? '').trim().slice(0, 300);
+const escapeHTML = value => text(value).replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
+
+export function beijingDate(now = new Date()) {
+  return new Date(now.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+}
+
+function validDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+}
+
+export function validatePayload(raw, today = beijingDate()) {
+  if (raw?.success !== true || !Number.isFinite(Date.parse(raw.readAt))) throw Error('原材数据格式异常');
+  const clean = (rows, asphalt) => {
+    if (!Array.isArray(rows) || rows.length > (asphalt ? 10 : 12)) throw Error('最新批次数据不完整');
+    const seen = new Set();
+    return rows.map(row => {
+      if (!row || !Number.isInteger(row.material) || row.material < 0 || row.material >= (asphalt ? 10 : 6) || !asphalt && ![0, 1].includes(row.station) || typeof row.quantity !== 'number' || !Number.isFinite(row.quantity) || row.quantity <= 0 || row.unit !== 't') throw Error('最新批次数据异常');
+      const referenceDate = asphalt ? row.referenceDate : row.arrivalDate;
+      if (!validDate(referenceDate) || asphalt && (!['进场日期', '委托日期'].includes(row.dateBasis) || row.dateBasis === '进场日期' && row.arrivalDate !== referenceDate || row.dateBasis === '委托日期' && row.arrivalDate !== '')) throw Error('批次日期异常');
+      const key = asphalt ? row.material : `${row.station}:${row.material}`;
+      if (seen.has(key)) throw Error('原材批次重复');
+      seen.add(key);
+      return {material: row.material, ...(asphalt ? {} : {station: row.station}), quantity: row.quantity, unit: 't', referenceDate,
+        ...Object.fromEntries(['sampleName', 'sampleNo', 'model', 'manufacturer', 'factoryNo', 'arrivalDate', 'dateBasis'].map(key => [key, text(row[key])]))};
+    }).filter(row => row.referenceDate <= today).sort((a, b) => a.material - b.material);
+  };
+  // 只保留本页字段，旧缓存和备用快照同样排除未来日期。
+  return {success: true, readAt: new Date(raw.readAt).toISOString(), latestBatches: clean(raw.latestBatches, false), latestAsphaltBatches: clean(raw.latestAsphaltBatches, true)};
+}
+
+function card(row) {
+  const quantity = row.quantity.toLocaleString('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const dateLabel = row.dateBasis === '委托日期' ? '委托日期' : '进场日期';
+  const batchLabel = row.material === 0 && row.station !== undefined ? '出厂编号' : '批号';
+  return `<article class="material-card"><div class="card-heading"><h2>${escapeHTML(row.sampleName) || '原材'}</h2><span class="model">${escapeHTML(row.model) || '—'}</span></div>
+    <dl class="metrics"><div class="metric"><dt>代表数量</dt><dd>${quantity}<small>t</small></dd></div><div class="metric"><dt>${dateLabel}</dt><dd><time datetime="${row.referenceDate}">${row.referenceDate}</time></dd></div></dl>
+    <dl class="details"><div class="detail"><dt>生产厂家</dt><dd>${escapeHTML(row.manufacturer) || '—'}</dd></div>${row.factoryNo && row.factoryNo !== '—' && row.factoryNo !== '/' ? `<div class="detail"><dt>${batchLabel}</dt><dd>${escapeHTML(row.factoryNo)}</dd></div>` : ''}<div class="detail sample"><dt>样品编号</dt><dd>${escapeHTML(row.sampleNo) || '—'}</dd></div></dl></article>`;
+}
+
+if (typeof document !== 'undefined') mount();
+
+function mount() {
+  const life = new AbortController();
+  const $ = selector => document.querySelector(selector);
+  const panel = $('#materials'), refreshButton = $('#refresh'), notice = $('#notice');
+  const tabButtons = [...document.querySelectorAll('[role=tab]')];
+  let data = null, active = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : TABS[0];
+  let request = null, task = null, lastAttempt = 0, source = '', failed = false, suspended = false;
+  let pullStart = null, pullDistance = 0;
+  const listen = (target, type, handler, options = {}) => target.addEventListener(type, handler, {...options, signal: life.signal});
+
+  function status(message = '', error = false) {
+    notice.textContent = message;
+    notice.hidden = !message;
+    notice.classList.toggle('error', error);
+  }
+
+  function freshness() {
+    if (!data) return;
+    const stale = Date.now() - Date.parse(data.readAt) > STALE_MS;
+    const stamp = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false}).format(new Date(data.readAt));
+    $('#read-time').textContent = `${source === 'cache' ? '离线数据' : source === 'snapshot' ? '备用数据' : '数据读取'} · ${stamp}`;
+    if (failed) status('暂时无法连接，已保留上次数据，请稍后刷新。', true);
+    else if (stale) status('这份数据已超过 15 分钟，请刷新后查看。');
+    else if (source !== 'live') status('正在显示上次读取的数据，刷新可获取最新批次。');
+    else status();
+  }
+
+  function render() {
+    tabButtons.forEach(button => {
+      const selected = button.dataset.tab === active;
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    });
+    panel.setAttribute('aria-labelledby', `tab-${active}`);
+    const today = beijingDate();
+    $('#date-limit').textContent = today;
+    if (!data) return;
+    const rows = (active === 'asphalt' ? data.latestAsphaltBatches : data.latestBatches.filter(row => row.station === (active === 'water-1' ? 0 : 1))).filter(row => row.referenceDate <= today);
+    $('#material-count').textContent = `${rows.length} 类原材`;
+    if (!rows.length) {
+      panel.innerHTML = '<div class="empty"><h2>暂无有效进场记录</h2><p>有新批次后，在这里刷新查看。</p></div>';
+    } else if (active === 'asphalt') {
+      panel.innerHTML = [{title: '透层 · 封层', rows: rows.filter(row => row.material < 3)}, {title: '下面层', rows: rows.filter(row => row.material >= 3)}].filter(group => group.rows.length).map(group => `<section class="group"><h2 class="group-title">${group.title}<span>${group.rows.length} 类原材</span></h2><div class="cards">${group.rows.map(card).join('')}</div></section>`).join('');
+    } else panel.innerHTML = `<div class="cards">${rows.map(card).join('')}</div>`;
+    freshness();
+  }
+
+  function changeTab(next, focus = false) {
+    if (!TABS.includes(next)) return;
+    active = next;
+    history.replaceState(null, '', `#${next}`);
+    render();
+    window.scrollTo({top: 0, behavior: 'instant'});
+    if (focus) tabButtons.find(button => button.dataset.tab === next).focus();
+  }
+
+  function adopt(next, origin) {
+    if (suspended || data && Date.parse(next.readAt) < Date.parse(data.readAt)) return;
+    data = next;
+    source = origin;
+    failed = false;
+    render();
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify(next)); } catch { /* 无痕或存储已满仍可正常读取。 */ }
+  }
+
+  async function fetchData(url, signal) {
+    const response = await fetch(url, {cache: 'no-store', credentials: 'omit', signal, headers: {Accept: 'application/json'}});
+    if (!response.ok) throw Error('读取失败');
+    return validatePayload(await response.json());
+  }
+
+  function refresh() {
+    if (task || suspended || document.hidden) return task;
+    lastAttempt = Date.now();
+    request = new AbortController();
+    const current = request;
+    const timeout = setTimeout(() => current.abort(), 45000);
+    refreshButton.disabled = true;
+    refreshButton.setAttribute('aria-busy', 'true');
+    panel.setAttribute('aria-busy', 'true');
+    status(data ? '正在读取最新批次…' : '正在连接台账…');
+    task = (async () => {
+      try {
+        adopt(await fetchData(API, current.signal), 'live');
+      } catch {
+        if (suspended || document.hidden) return;
+        // 主接口失败才读取随站点发布的备用快照，避免两个通道重复占用网络。
+        try {
+          if (current.signal.aborted) throw Error('读取超时');
+          adopt(await fetchData('data.json', current.signal), 'snapshot');
+          failed = true;
+        } catch { failed = true; }
+        if (data) freshness();
+        else {
+          panel.innerHTML = '<div class="empty"><h2>暂时无法读取原材</h2><p>请检查网络，点击右上角刷新重试。</p></div>';
+          status('连接未成功，尚未取得原材数据。', true);
+        }
+      } finally {
+        clearTimeout(timeout);
+        if (request === current) {
+          request = null;
+          task = null;
+          refreshButton.disabled = false;
+          refreshButton.removeAttribute('aria-busy');
+          panel.setAttribute('aria-busy', 'false');
+        }
+      }
+    })();
+    return task;
+  }
+
+  listen(refreshButton, 'click', refresh);
+  tabButtons.forEach((button, index) => {
+    listen(button, 'click', () => changeTab(button.dataset.tab));
+    listen(button, 'keydown', event => {
+      let next;
+      if (event.key === 'ArrowRight') next = (index + 1) % TABS.length;
+      if (event.key === 'ArrowLeft') next = (index + TABS.length - 1) % TABS.length;
+      if (event.key === 'Home') next = 0;
+      if (event.key === 'End') next = TABS.length - 1;
+      if (next !== undefined) { event.preventDefault(); changeTab(TABS[next], true); }
+    });
+  });
+  listen(window, 'hashchange', () => changeTab(location.hash.slice(1)));
+  listen(document, 'visibilitychange', () => {
+    if (document.hidden) { if (request) { lastAttempt = 0; request.abort(); } return; }
+    render();
+    if (Date.now() - lastAttempt > 30000) void refresh();
+  });
+  listen(window, 'online', () => void refresh());
+  listen(window, 'pageshow', event => { suspended = false; if (event.persisted) { render(); void refresh(); } });
+  // 关闭/离开页面中断请求；正常销毁释放监听，往返缓存恢复时复用原实例。
+  listen(window, 'pagehide', event => { suspended = true; request?.abort(); resetPull(); if (!event.persisted) life.abort(); });
+
+  function resetPull() { pullStart = null; pullDistance = 0; document.body.classList.remove('is-pulling'); }
+  listen(document, 'touchstart', event => { if (scrollY <= 0 && !task && event.touches.length === 1) pullStart = {x: event.touches[0].clientX, y: event.touches[0].clientY}; }, {passive: true});
+  listen(document, 'touchmove', event => {
+    if (!pullStart) return;
+    const touch = event.touches[0];
+    if (Math.abs(touch.clientX - pullStart.x) > 40 || scrollY > 0) { resetPull(); return; }
+    pullDistance = Math.max(0, touch.clientY - pullStart.y);
+    document.body.classList.toggle('is-pulling', pullDistance > 30);
+    $('#pull-indicator').textContent = pullDistance >= 75 ? '松开刷新' : '继续下拉刷新';
+  }, {passive: true});
+  listen(document, 'touchend', () => { const shouldRefresh = pullDistance >= 75; resetPull(); if (shouldRefresh) void refresh(); }, {passive: true});
+  listen(document, 'touchcancel', resetPull, {passive: true});
+
+  try { const cached = localStorage.getItem(CACHE_KEY); if (cached) adopt(validatePayload(JSON.parse(cached)), 'cache'); } catch { try { localStorage.removeItem(CACHE_KEY); } catch {} }
+  render();
+  void refresh();
+}
