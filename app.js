@@ -85,10 +85,11 @@ function mount() {
     if (!data) return;
     const stale = Date.now() - Date.parse(data.readAt) > STALE_MS;
     const stamp = new Intl.DateTimeFormat('zh-CN', {timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false}).format(new Date(data.readAt));
-    $('#read-time').textContent = `${source === 'cache' ? '离线数据' : source === 'snapshot' ? '备用数据' : '数据读取'} · ${stamp}`;
+    $('#read-time').textContent = `${source === 'cache' ? '上次数据' : source === 'snapshot' ? '最近快照' : '数据读取'} · ${stamp}`;
+    const updating = readTime.getAttribute('aria-busy') === 'true' && source !== 'live';
     if (failed) status('暂时无法连接，已保留上次数据，请稍后刷新。', true);
-    else if (stale) status('这份数据已超过 15 分钟，请刷新后查看。');
-    else if (source !== 'live') status('正在显示上次读取的数据，刷新可获取最新批次。');
+    else if (stale) status(updating ? '这份数据已超过 15 分钟，正在读取最新批次…' : '这份数据已超过 15 分钟，请刷新后查看。');
+    else if (source !== 'live') status(updating ? '已先显示最近数据，正在读取最新批次…' : '正在显示上次读取的数据，下拉可获取最新批次。');
     else status();
   }
 
@@ -137,25 +138,37 @@ function mount() {
     return validatePayload(await response.json());
   }
 
-  function refresh() {
-    if (task || suspended || document.hidden) return task;
+  function refresh({initial = false} = {}) {
+    if (suspended || document.hidden) return task;
+    if (task) {
+      // 首屏后台读取期间，主动下拉加入同一任务并显示蒙版，不重复请求台账。
+      if (!initial) setRefreshing(true);
+      return task;
+    }
     lastAttempt = Date.now();
     request = new AbortController();
     const current = request;
     const timeout = setTimeout(() => current.abort(), 45000);
-    setRefreshing(true);
+    setRefreshing(!initial);
     readTime.setAttribute('aria-busy', 'true');
     panel.setAttribute('aria-busy', 'true');
     status(data ? '正在读取最新批次…' : '正在连接台账…');
+    // 首次访问同时读取同站快照，不等慢接口失败再回退；已有数据先显示并保持可操作。
+    const snapshotTask = initial ? fetchData('data.json', current.signal).then(next => {
+      if (request === current && !suspended) adopt(next, 'snapshot');
+    }).catch(() => {}) : null;
     task = (async () => {
       try {
         adopt(await fetchData(API, current.signal), 'live');
       } catch {
         if (suspended || document.hidden) return;
-        // 主接口失败才读取随站点发布的备用快照，避免两个通道重复占用网络。
+        // 首屏复用并行快照；主动刷新失败时再读取快照，避免重复下载。
         try {
-          if (current.signal.aborted) throw Error('读取超时');
-          adopt(await fetchData('data.json', current.signal), 'snapshot');
+          if (initial) await snapshotTask;
+          else {
+            if (current.signal.aborted) throw Error('读取超时');
+            adopt(await fetchData('data.json', current.signal), 'snapshot');
+          }
           failed = true;
         } catch { failed = true; }
         if (data) freshness();
@@ -166,12 +179,14 @@ function mount() {
         }
       } finally {
         clearTimeout(timeout);
+        current.abort();
         if (request === current) {
           request = null;
           task = null;
           readTime.removeAttribute('aria-busy');
           panel.setAttribute('aria-busy', 'false');
           setRefreshing(false);
+          if (!suspended && !document.hidden) freshness();
         }
       }
     })();
@@ -206,7 +221,7 @@ function mount() {
   function beginPull(x, y, kind) {
     suppressClickUntil = 0;
     resetPull();
-    if (scrollY <= 1 && !task && !suspended && !document.hidden) pullStart = {x, y, kind};
+    if (scrollY <= 1 && refreshMask.hidden && !suspended && !document.hidden) pullStart = {x, y, kind};
   }
   function movePull(x, y, event) {
     if (!pullStart) return;
@@ -250,5 +265,5 @@ function mount() {
 
   try { const cached = localStorage.getItem(CACHE_KEY); if (cached) adopt(validatePayload(JSON.parse(cached)), 'cache'); } catch { try { localStorage.removeItem(CACHE_KEY); } catch {} }
   render();
-  void refresh();
+  void refresh({initial: true});
 }
