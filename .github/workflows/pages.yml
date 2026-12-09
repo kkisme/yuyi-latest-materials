@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency:
@@ -14,6 +15,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -31,5 +34,30 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public
+          name: ${{ env.PAGES_ARTIFACT }}
+      - name: Confirm artifact is visible before deploying
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          url = 'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/actions/runs/' + os.environ['GITHUB_RUN_ID'] + '/artifacts?per_page=100'
+          for attempt in range(20):
+              request = urllib.request.Request(url, headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json', 'Cache-Control': 'no-cache', 'User-Agent': 'yuyi-pages-artifact-check'})
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  artifacts = json.load(response)['artifacts']
+              matches = [item for item in artifacts if item['name'] == os.environ['PAGES_ARTIFACT'] and not item['expired']]
+              if len(matches) == 1:
+                  assert matches[0]['workflow_run']['head_sha'] == os.environ['GITHUB_SHA']
+                  print('Confirmed the current release artifact is visible.')
+                  break
+              if len(matches) > 1:
+                  raise RuntimeError('Duplicate release artifacts')
+              time.sleep(3)
+          else:
+              raise RuntimeError('Release artifact is not visible yet')
+          PY
       - uses: actions/deploy-pages@v4
         id: deployment
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT }}
